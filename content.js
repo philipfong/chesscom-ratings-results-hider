@@ -89,8 +89,19 @@ const releaseWakeLock = () => {
 const ANALYSIS_TOGGLE = '#evaluationSettings'
 const ANALYSIS_ANCHOR = '.evaluation-settings-component'
 const ENGINE_ORIGIN = new URL(chrome.runtime.getURL('')).origin
+const SVG_NS = 'http://www.w3.org/2000/svg'
 
 const ANALYSIS_CSS = `
+.crh-best-move-arrow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: rgb(159, 207, 63);
+  opacity: 0.64;
+  pointer-events: none;
+}
+wc-chess-board.flipped > .crh-best-move-arrow { transform: rotate(180deg); }
 .crh-analysis-lines {
   border-bottom: var(--border-1) solid var(--color-border-default);
   color: var(--color-text-default);
@@ -106,6 +117,8 @@ const ANALYSIS_CSS = `
 let showEngineLinesEnabled = DEFAULT_SETTINGS.showEngineLines
 let analysisPanel = null
 let engineFrame = null
+let analysisFen = null
+let arrowLayer = null
 
 // Bolded outline marking a win on the white/black square icon. It shares an
 // element with the color icon, so display:none would hide the icon too.
@@ -162,6 +175,65 @@ const stripWonHighlights = () => {
   })
 }
 
+// Centre of a square in board units, with a8's corner at 0,0. 'e2' => [4.5, 6.5]
+const squareCenter = (square) => [square.charCodeAt(0) - 96.5, 8.5 - Number(square[1])]
+
+// Take the arrow off the board
+const clearArrow = () => {
+  if (arrowLayer) arrowLayer.remove()
+  arrowLayer = null
+}
+
+// Draw one arrow on the board for an engine move such as 'g1f3'
+const renderArrow = (move) => {
+  clearArrow()
+
+  const board = document.querySelector('wc-chess-board')
+  if (!board) return
+
+  const [startX, startY] = squareCenter(move.slice(0, 2))
+  const [endX, endY] = squareCenter(move.slice(2, 4))
+
+  // A knight's arrow runs along the long leg, then turns, like chess.com's own
+  let bendX = startX
+  let bendY = startY
+  const isKnightMove = Math.abs((endX - startX) * (endY - startY)) === 2
+  if (isKnightMove && Math.abs(endX - startX) === 2) {
+    bendX = endX
+  } else if (isKnightMove) {
+    bendY = endY
+  }
+
+  // Unit vector of the last leg, which the head points along
+  const legLength = Math.hypot(endX - bendX, endY - bendY)
+  const unitX = (endX - bendX) / legLength
+  const unitY = (endY - bendY) / legLength
+  const baseX = endX - 0.45 * unitX
+  const baseY = endY - 0.45 * unitY
+
+  const shaft = document.createElementNS(SVG_NS, 'path')
+  shaft.setAttribute('d', `M ${startX} ${startY} L ${bendX} ${bendY} L ${baseX} ${baseY}`)
+  shaft.setAttribute('fill', 'none')
+  shaft.setAttribute('stroke', 'currentColor')
+  shaft.setAttribute('stroke-width', '0.2')
+  shaft.setAttribute('stroke-linejoin', 'round')
+
+  const head = document.createElementNS(SVG_NS, 'path')
+  head.setAttribute(
+    'd',
+    `M ${endX} ${endY} L ${baseX - 0.28 * unitY} ${baseY + 0.28 * unitX} L ${baseX + 0.28 * unitY} ${baseY - 0.28 * unitX} Z`
+  )
+  head.setAttribute('fill', 'currentColor')
+
+  // The viewBox makes one unit one square, so the arrow scales with the board
+  arrowLayer = document.createElementNS(SVG_NS, 'svg')
+  arrowLayer.classList.add('crh-best-move-arrow')
+  arrowLayer.setAttribute('viewBox', '0 0 8 8')
+  arrowLayer.setAttribute('aria-hidden', 'true')
+  arrowLayer.append(shaft, head)
+  board.append(arrowLayer)
+}
+
 // Add the lines panel and its hidden engine frame under the Analysis switch
 const startAnalysis = (anchor) => {
   analysisPanel = document.createElement('div')
@@ -177,6 +249,8 @@ const startAnalysis = (anchor) => {
 // Remove the panel and the engine with it
 const stopAnalysis = () => {
   window.postMessage({ source: 'crh-content', command: 'unwatch' }, location.origin)
+  clearArrow()
+  analysisFen = null
   analysisPanel.remove()
   engineFrame.remove()
   analysisPanel = null
@@ -197,7 +271,7 @@ const syncAnalysis = () => {
   }
 }
 
-// Draw the engine's lines, best first
+// Draw the engine's lines, best first, and an arrow for the best move
 const renderLines = (lines) => {
   const rows = lines.filter(Boolean).map((line) => {
     const row = document.createElement('div')
@@ -212,6 +286,12 @@ const renderLines = (lines) => {
   })
 
   analysisPanel.replaceChildren(...rows)
+
+  if (lines[0]) {
+    renderArrow(lines[0].firstMove)
+  } else {
+    clearArrow()
+  }
 }
 
 // Relay positions from the page to the engine, and lines from the engine to the panel
@@ -221,11 +301,14 @@ const onMessage = (event) => {
   if (event.origin === ENGINE_ORIGIN && event.data.source === 'crh-engine') {
     if (event.data.ready) {
       window.postMessage({ source: 'crh-content', command: 'watch' }, location.origin)
-    } else {
+    } else if (event.data.fen === analysisFen) {
       renderLines(event.data.lines)
     }
   } else if (event.source === window && event.data.source === 'crh-page') {
-    engineFrame.contentWindow.postMessage({ fen: event.data.fen }, ENGINE_ORIGIN)
+    // Lines still in flight for the last position no longer match and are dropped above
+    analysisFen = event.data.fen
+    renderLines([])
+    engineFrame.contentWindow.postMessage({ fen: analysisFen }, ENGINE_ORIGIN)
   }
 }
 

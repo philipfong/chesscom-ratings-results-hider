@@ -60,7 +60,7 @@ const formatScore = (kind, value, blackToMove) => {
 
 // Read one line of a search update.
 // 'info depth 12 seldepth 18 multipv 2 score cp 34 nodes 9001 pv e2e4 e7e5'
-//   => { depth: 12, rank: 2, score: '+0.34', moves: '1. e4 e5' }
+//   => { depth: 12, rank: 2, score: '+0.34', firstMove: 'e2e4', moves: '1. e4 e5' }
 const parseInfo = (text) => {
   const match = text.match(/^info depth (\d+) .*multipv (\d+) score (cp|mate) (-?\d+) (.*)pv (.+)$/)
   if (!match) return null
@@ -69,12 +69,14 @@ const parseInfo = (text) => {
   if (match[5].includes('bound')) return null
 
   const blackToMove = currentFen.split(' ')[1] === 'b'
+  const uciMoves = match[6].trim().split(' ')
 
   return {
     depth: Number(match[1]),
     rank: Number(match[2]),
     score: formatScore(match[3], Number(match[4]), blackToMove),
-    moves: pvToSan(currentFen, match[6].trim().split(' '))
+    firstMove: uciMoves[0],
+    moves: pvToSan(currentFen, uciMoves)
   }
 }
 
@@ -83,8 +85,6 @@ const search = (fen) => {
   currentFen = fen
   lines = []
   searching = true
-  // Clears the last position's lines, a position with no legal moves never sends any
-  parent.postMessage({ source: 'crh-engine', fen, lines }, PAGE_ORIGIN)
   engine.postMessage(`position fen ${fen}`)
   engine.postMessage(`go depth ${SEARCH_DEPTH}`)
 }
