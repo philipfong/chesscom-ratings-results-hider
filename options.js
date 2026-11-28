@@ -5,7 +5,8 @@
 const DEFAULT_SETTINGS = {
   hideRatings: true,
   hideResults: true,
-  hideStats: true
+  hideStats: true,
+  showEngineLines: true
 };
 
 const $ = (id) => document.getElementById(id);
@@ -15,13 +16,15 @@ document.addEventListener('DOMContentLoaded', () => {
     $('hideRatings').checked = settings.hideRatings;
     $('hideResults').checked = settings.hideResults;
     $('hideStats').checked = settings.hideStats;
+    $('showEngineLines').checked = settings.showEngineLines;
   });
 
   $('save').addEventListener('click', () => {
     const newSettings = {
       hideRatings: $('hideRatings').checked,
       hideResults: $('hideResults').checked,
-      hideStats: $('hideStats').checked
+      hideStats: $('hideStats').checked,
+      showEngineLines: $('showEngineLines').checked
     };
 
     chrome.storage.sync.set(newSettings, () => {

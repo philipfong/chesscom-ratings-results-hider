@@ -42,7 +42,8 @@ const SELECTOR_GROUPS = {
 const DEFAULT_SETTINGS = {
   hideRatings: true,
   hideResults: true,
-  hideStats: true
+  hideStats: true,
+  showEngineLines: true
 }
 
 let currentSelectors = []
@@ -84,6 +85,28 @@ const releaseWakeLock = () => {
   wakeLock = null
 }
 
+// The post-game 'Analysis' switch, and the block our lines go under
+const ANALYSIS_TOGGLE = '#evaluationSettings'
+const ANALYSIS_ANCHOR = '.evaluation-settings-component'
+const ENGINE_ORIGIN = new URL(chrome.runtime.getURL('')).origin
+
+const ANALYSIS_CSS = `
+.crh-analysis-lines {
+  border-bottom: var(--border-1) solid var(--color-border-default);
+  color: var(--color-text-default);
+  font-size: 13px;
+  line-height: 1.43;
+  padding: 6px 16px;
+}
+.crh-analysis-lines:empty { display: none; }
+.crh-analysis-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crh-analysis-score { display: inline-block; min-width: 48px; font-weight: 600; }
+`
+
+let showEngineLinesEnabled = DEFAULT_SETTINGS.showEngineLines
+let analysisPanel = null
+let engineFrame = null
+
 // Bolded outline marking a win on the white/black square icon. It shares an
 // element with the color icon, so display:none would hide the icon too.
 // Removing just this class leaves the other classes on the element intact.
@@ -102,11 +125,12 @@ const buildSelectorList = (settings) => {
 const applySettings = (settings) => {
   hideRatingsEnabled = settings.hideRatings
   hideResultsEnabled = settings.hideResults
+  showEngineLinesEnabled = settings.showEngineLines
   currentSelectors = buildSelectorList(settings)
 
-  const css = currentSelectors
-    .map((sel) => `${sel} { display: none !important; }`)
-    .join('\n')
+  const css =
+    currentSelectors.map((sel) => `${sel} { display: none !important; }`).join('\n') +
+    ANALYSIS_CSS
 
   if (!styleEl) {
     styleEl = document.createElement('style')
@@ -138,9 +162,77 @@ const stripWonHighlights = () => {
   })
 }
 
+// Add the lines panel and its hidden engine frame under the Analysis switch
+const startAnalysis = (anchor) => {
+  analysisPanel = document.createElement('div')
+  analysisPanel.className = 'crh-analysis-lines'
+
+  engineFrame = document.createElement('iframe')
+  engineFrame.src = chrome.runtime.getURL('engine.html')
+  engineFrame.style.display = 'none'
+
+  anchor.after(analysisPanel, engineFrame)
+}
+
+// Remove the panel and the engine with it
+const stopAnalysis = () => {
+  window.postMessage({ source: 'crh-content', command: 'unwatch' }, location.origin)
+  analysisPanel.remove()
+  engineFrame.remove()
+  analysisPanel = null
+  engineFrame = null
+}
+
+// Start or stop the engine lines to match the Analysis switch
+const syncAnalysis = () => {
+  const toggle = document.querySelector(ANALYSIS_TOGGLE)
+  const wanted = showEngineLinesEnabled && toggle !== null && toggle.checked
+  const running = analysisPanel !== null && analysisPanel.isConnected
+
+  if (wanted && !running) {
+    if (analysisPanel) stopAnalysis()
+    startAnalysis(toggle.closest(ANALYSIS_ANCHOR))
+  } else if (!wanted && analysisPanel) {
+    stopAnalysis()
+  }
+}
+
+// Draw the engine's lines, best first
+const renderLines = (lines) => {
+  const rows = lines.filter(Boolean).map((line) => {
+    const row = document.createElement('div')
+    row.className = 'crh-analysis-line'
+
+    const score = document.createElement('span')
+    score.className = 'crh-analysis-score'
+    score.textContent = line.score
+
+    row.append(score, line.moves)
+    return row
+  })
+
+  analysisPanel.replaceChildren(...rows)
+}
+
+// Relay positions from the page to the engine, and lines from the engine to the panel
+const onMessage = (event) => {
+  if (!analysisPanel || !event.data) return
+
+  if (event.origin === ENGINE_ORIGIN && event.data.source === 'crh-engine') {
+    if (event.data.ready) {
+      window.postMessage({ source: 'crh-content', command: 'watch' }, location.origin)
+    } else {
+      renderLines(event.data.lines)
+    }
+  } else if (event.source === window && event.data.source === 'crh-page') {
+    engineFrame.contentWindow.postMessage({ fen: event.data.fen }, ENGINE_ORIGIN)
+  }
+}
+
 const onMutation = () => {
   hideRatingChangeMessages()
   stripWonHighlights()
+  syncAnalysis()
 }
 
 const init = () => {
@@ -161,7 +253,11 @@ const init = () => {
     subtree: true
   })
 
-  // 4) A wake lock only survives while the tab is visible, so retake it
+  // 4) Flipping the Analysis switch changes no DOM, so listen for it directly
+  document.addEventListener('change', syncAnalysis)
+  window.addEventListener('message', onMessage)
+
+  // 5) A wake lock only survives while the tab is visible, so retake it
   requestWakeLock()
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

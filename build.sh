@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 version=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
-shared_files="content.js options.html options.js icons"
+shared_files="content.js page.js engine.html engine.js vendor options.html options.js icons"
 
 rm -rf dist
 mkdir -p dist/firefox dist/chrome
